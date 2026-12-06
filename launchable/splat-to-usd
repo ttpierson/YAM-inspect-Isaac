@@ -1,0 +1,31 @@
+#!/bin/bash
+# splat-to-usd: a Gaussian-splat PLY (for example a SuperSplat export) to USD for Isaac Sim,
+# with the transcoder from NVIDIA's 3dgrut. setup.sh installs it on the PATH as `splat-to-usd`.
+#
+#   splat-to-usd scene.ply                        # scene.usdz: USD ParticleField (Isaac Sim 6, Arena)
+#   splat-to-usd scene.ply -o table.usdz          # pick the output
+#   splat-to-usd scene.ply -o scene.usdz -f nurec # NuRec, for Isaac Sim 5.1 (yam-sim)
+#   splat-to-usd a.ply b.ply -o both.usdz         # several splats, one ParticleField prim each
+#
+# Without -o the output is the first .ply with a .usdz extension. Every other flag goes to
+# 3dgrut's transcode unchanged; `splat-to-usd --help` lists them. The result has no collision
+# geometry: add colliders in the scene that references it.
+set -euo pipefail
+: "${SPLAT_VENV:?not set: run the splat-to-usd that setup.sh installs in ~/.local/bin}"
+: "${THREEDGRUT:?not set: run the splat-to-usd that setup.sh installs in ~/.local/bin}"
+
+args=("$@")
+has_output=0
+first_ply=""
+for arg in "$@"; do
+  case $arg in
+    -o | --output | --output=*) has_output=1 ;;
+    *.ply | *.PLY) [ -n "$first_ply" ] || first_ply=$arg ;;
+  esac
+done
+if [ "$has_output" = 0 ] && [ -n "$first_ply" ]; then
+  args+=(-o "${first_ply%.*}.usdz")
+fi
+
+export PYTHONPATH="$THREEDGRUT${PYTHONPATH:+:$PYTHONPATH}"
+exec "$SPLAT_VENV/bin/python" -m threedgrut.export.scripts.transcode "${args[@]}"

@@ -5,7 +5,8 @@
 # `agent` policy plugin, and this repo (`yam-sim` command, `yam_sim` embodiment). Beside them,
 # in Arena's own venv (Isaac Sim 6, Isaac Lab 3.0, Python 3.12): Isaac Lab Arena 0.3.1,
 # yam-isaac-lab-arena (`yam_arena` embodiment, `yam_scripted` demo policy), Dream-1 (`dream`
-# policy), and this repo's Arena scene (`yam-arena` command, `yam_tabletop` embodiment).
+# policy), and this repo's Arena scene (`yam-arena` command, `yam_tabletop` embodiment). Also
+# `splat-to-usd`, which turns Gaussian-splat PLYs into USD for Isaac Sim (3dgrut, own venv).
 # Then starts a browser desktop (Xvfb + xfce + noVNC on port 6080) and the trial reports for
 # ~/yam-eval (port 8300) as systemd services, and plays the scripted demo once. New shells
 # start in the Arena venv.
@@ -21,6 +22,7 @@
 #   YAM_VNC_PASSWORD    desktop password (default: random, saved to ~/yam-desktop-password)
 #   YAM_ARENA_STACK_REF yam-isaac-lab-arena commit or tag to install (see below)
 #   DREAM_REF           inspect-robots-dream commit or tag to install (see below)
+#   THREEDGRUT_REF      nv-tlabs/3dgrut commit for the splat-to-usd converter (see below)
 #
 # Deploying this accepts the NVIDIA Omniverse license for Isaac Sim on the VM's behalf
 # (OMNI_KIT_ACCEPT_EULA=YES): https://docs.isaacsim.omniverse.nvidia.com/latest/common/NVIDIA_Omniverse_License_Agreement.html
@@ -34,7 +36,7 @@ if [ "$(id -u)" = 0 ] && id ubuntu >/dev/null 2>&1; then
     curl -fsSL https://raw.githubusercontent.com/ttpierson/YAM-inspect-Isaac/main/launchable/setup.sh -o /tmp/yam-setup.sh
     chmod 755 /tmp/yam-setup.sh
   fi
-  exec sudo -u ubuntu -H --preserve-env=YAM_PREFIX,YAM_REPO_REF,INSPECT_ROBOTS_REF,YAM_VNC_PASSWORD,YAM_ARENA_STACK_REF,DREAM_REF bash /tmp/yam-setup.sh "$@"
+  exec sudo -u ubuntu -H --preserve-env=YAM_PREFIX,YAM_REPO_REF,INSPECT_ROBOTS_REF,YAM_VNC_PASSWORD,YAM_ARENA_STACK_REF,DREAM_REF,THREEDGRUT_REF bash /tmp/yam-setup.sh "$@"
 fi
 
 REPO_URL=https://github.com/ttpierson/YAM-inspect-Isaac.git
@@ -44,6 +46,7 @@ INSPECT_ROBOTS_REF=${INSPECT_ROBOTS_REF:-v1.0.0}
 YAM_ARENA_STACK_URL=https://github.com/kairosiann/yam-isaac-lab-arena.git
 YAM_ARENA_STACK_REF=${YAM_ARENA_STACK_REF:-0059d02a1a91bc6834c1d0846022891df0c78730}
 DREAM_REF=${DREAM_REF:-b5e936a201cec66c54c297e522c920d98445e339}
+THREEDGRUT_REF=${THREEDGRUT_REF:-dfd3d54c8c612003fb7948443edf7778f2bcd5ec}
 if [ -z "${YAM_PREFIX:-}" ]; then
   if [ -d /data ] && [ -w /data ]; then YAM_PREFIX=/data; else YAM_PREFIX=$HOME; fi
 fi
@@ -143,6 +146,32 @@ ARENA_POLICIES=$("$ARENA/.venv/bin/inspect-robots" list policies)
 for name in yam_arena yam_tabletop; do grep -w "$name" <<<"$ARENA_EMBODIMENTS"; done
 for name in dream yam_scripted; do grep -w "$name" <<<"$ARENA_POLICIES"; done
 
+step "splat converter (3dgrut $THREEDGRUT_REF)"
+# `splat-to-usd`: Gaussian-splat PLYs (SuperSplat exports) to USD, ParticleField for Isaac Sim 6
+# and Arena or NuRec for Isaac Sim 5.1. Only 3dgrut's export code runs, from the checkout with CPU
+# torch in its own small venv, so none of 3dgrut's CUDA tracers are built. The rest of the
+# workstation doesn't need it, so a failure here warns and carries on. The commands are chained
+# with && because `set -e` does not apply inside a function called with `||`.
+SPLAT_VENV=$YAM_PREFIX/env_splat
+THREEDGRUT=$YAM_PREFIX/3dgrut
+install_splat_converter() {
+  { [ -d "$THREEDGRUT/.git" ] || git clone https://github.com/nv-tlabs/3dgrut.git "$THREEDGRUT"; } &&
+    git -C "$THREEDGRUT" fetch origin &&
+    git -C "$THREEDGRUT" checkout --detach "$THREEDGRUT_REF" &&
+    { [ -x "$SPLAT_VENV/bin/python" ] || uv venv --python 3.12 "$SPLAT_VENV"; } &&
+    # torch first, from the CPU index, so nothing after it pulls the CUDA build.
+    uv pip install --python "$SPLAT_VENV/bin/python" torch --index-url https://download.pytorch.org/whl/cpu &&
+    uv pip install --python "$SPLAT_VENV/bin/python" \
+      numpy plyfile "usd-core>=26.5" "nvidia-ncore>=19.0.0" msgpack tqdm omegaconf hydra-core pillow &&
+    mkdir -p "$HOME/.local/bin" &&
+    printf '#!/bin/bash\nexport SPLAT_VENV=%q THREEDGRUT=%q\nexec %q "$@"\n' \
+      "$SPLAT_VENV" "$THREEDGRUT" "$REPO/launchable/splat-to-usd" >"$HOME/.local/bin/splat-to-usd" &&
+    chmod 755 "$HOME/.local/bin/splat-to-usd" "$REPO/launchable/splat-to-usd" &&
+    splat-to-usd --help >/dev/null
+}
+install_splat_converter ||
+  echo "[yam-setup] warning: splat-to-usd did not install; everything else is unaffected. See the output above."
+
 step "shell"
 # Arena is the default; `source $VENV/bin/activate` switches to Isaac Lab and yam-sim. A VM set up
 # before Arena was the default has the old block, and this one comes after it, so this one wins.
@@ -238,5 +267,6 @@ then use --policy dream and --max-steps 2400. Keep --log-dir ~/yam-eval to see r
 Also here:
     yam-arena view                                 # your Arena tabletop scene
     yam-arena eval arena/experiments/yam_tabletop.yaml
+    splat-to-usd scene.ply                         # a Gaussian-splat PLY to scene.usdz for Isaac Sim 6
     source $VENV/bin/activate                      # switch to Isaac Lab, for yam-sim
 DONE

@@ -123,6 +123,9 @@ built-in scene) by up to 3 cm.
   [Dream-1](https://github.com/kairosiann/inspect-robots-dream) (the `dream` policy), and this
   repo's [Arena tabletop](arena/README.md); the two kairosiann repos are pinned to commits.
   New shells start here
+- `splat-to-usd`, which turns Gaussian-splat PLYs (SuperSplat exports) into USD for Isaac Sim,
+  using the transcoder from [3dgrut](https://github.com/nv-tlabs/3dgrut) (pinned to a commit)
+  in its own small venv (`env_splat`, CPU torch); see [Splats](#splats)
 - a browser desktop as the `yam-desktop` systemd service: Xvfb + xfce on `:1`, noVNC on
   port 6080, password in `~/yam-desktop-password`
 - the trial reports for `~/yam-eval` as the `yam-reports` systemd service, on port 8300
@@ -202,5 +205,20 @@ yam-sim edit ~/scene.usda       # edit and save the environment
 export ANTHROPIC_API_KEY=...    # for the agent policy
 inspect-robots run --embodiment yam_sim --policy agent --instruction "put the red cube on the plate"
 ```
+
+### Splats
+
+Crop a Gaussian-splat scene in [SuperSplat](https://superspl.at/editor), export it as PLY,
+copy it to the VM (`brev copy` or the desktop), then:
+
+```bash
+splat-to-usd table.ply                         # table.usdz: USD ParticleField, for Isaac Sim 6 / Arena
+splat-to-usd table.ply -o table.usdz -f nurec  # NuRec, for Isaac Sim 5.1 (yam-sim)
+splat-to-usd --help                            # all of 3dgrut's transcode flags
+```
+
+The USD only carries the splat's appearance. It has no collision geometry, so give the scene
+colliders for anything the arms touch (simple boxes and planes for the table and floor,
+convex-decomposed meshes for objects). SuperSplat's `.sog` files need exporting as PLY first.
 
 `sudo systemctl restart yam-reports` restarts the reports. `sudo systemctl restart yam-desktop` restarts the desktop if it gets stuck.
